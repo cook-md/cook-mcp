@@ -19,16 +19,21 @@ fn fmt_f64(v: Option<f64>) -> Option<String> {
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct GetNutritionArgs {
-    /// Ingredient name, e.g. "salmon". Plain name only — put qualifiers like
-    /// "fresh" in `prep`, not here.
+    /// Ingredient name as people write it, e.g. "salmon", "brown rice". Put
+    /// other words that describe the food in `detail`, not here.
     pub ingredient: String,
     /// Quantity. Required. Omit `unit` (not `amount`) to count default
     /// portions — e.g. amount=1 with no unit = one default portion.
     pub amount: f64,
     /// Unit slug, e.g. "g", "cup", "slice". Case- and plural-sensitive.
     pub unit: Option<String>,
-    /// Preparation, e.g. "raw" (default), "cooked".
+    /// How it was cooked or kept: "raw" (default), "cooked", "canned".
     pub prep: Option<String>,
+    /// Words that describe the food itself, comma-separated: variety, cut, fat
+    /// level, fresh or dried, e.g. "boneless, skinless" or "low-fat". Leave
+    /// out how it is cut up or used ("finely chopped", "for garnish",
+    /// "optional") and alternatives ("or butter").
+    pub detail: Option<String>,
     /// Region for cup/tbsp/tsp sizing: "us" (default), "uk", or "metric".
     pub region: Option<String>,
     /// Reference-intake standard for %DV: "fda", "eu", or "uk".
@@ -37,12 +42,15 @@ pub struct GetNutritionArgs {
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct AggregateItemArg {
+    /// Ingredient name only; describing words go in `detail`.
     pub ingredient: String,
     /// Quantity. Required. As in get_nutrition, omit `unit` (not `amount`)
     /// to count default portions — e.g. amount=1 with no unit.
     pub amount: f64,
     pub unit: Option<String>,
     pub prep: Option<String>,
+    /// As in get_nutrition: words that describe the food, comma-separated.
+    pub detail: Option<String>,
     /// Region for cup/tbsp/tsp sizing: "us" (default), "uk", or "metric".
     pub region: Option<String>,
 }
@@ -161,6 +169,7 @@ impl CookMcp {
                         ("amount", fmt_f64(Some(a.amount))),
                         ("unit", a.unit),
                         ("prep", a.prep),
+                        ("detail", a.detail),
                         ("region", a.region),
                         ("reference", a.reference),
                     ],
@@ -181,7 +190,7 @@ impl CookMcp {
         let mut body = serde_json::json!({ "items": a.items.iter().map(|i| {
             serde_json::json!({
                 "ingredient": i.ingredient, "amount": i.amount,
-                "unit": i.unit, "prep": i.prep,
+                "unit": i.unit, "prep": i.prep, "detail": i.detail,
                 "region": i.region.clone().or_else(|| a.region.clone()),
             })
         }).collect::<Vec<_>>() });
@@ -710,12 +719,61 @@ mod tests {
                 amount: 1.0,
                 unit: None,
                 prep: None,
+                detail: None,
                 region: None,
                 reference: None,
             }))
             .await
             .unwrap();
         assert_ne!(r.is_error, Some(true));
+    }
+
+    #[tokio::test]
+    async fn nutrition_tools_send_detail() {
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/nutrition"))
+            .and(query_param("ingredient", "chicken thighs"))
+            .and(query_param("detail", "boneless, skinless"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/aggregate"))
+            .and(wiremock::matchers::body_partial_json(serde_json::json!({
+                "items": [{"ingredient": "yogurt", "detail": "low-fat"}]})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let s = server_for(&mock.uri());
+        s.get_nutrition(Parameters(GetNutritionArgs {
+            ingredient: "chicken thighs".into(),
+            amount: 500.0,
+            unit: Some("g".into()),
+            prep: None,
+            detail: Some("boneless, skinless".into()),
+            region: None,
+            reference: None,
+        }))
+        .await
+        .unwrap();
+        s.aggregate_nutrition(Parameters(AggregateArgs {
+            items: vec![AggregateItemArg {
+                ingredient: "yogurt".into(),
+                amount: 100.0,
+                unit: Some("g".into()),
+                prep: None,
+                detail: Some("low-fat".into()),
+                region: None,
+            }],
+            region: None,
+            reference: None,
+            exclusions: None,
+        }))
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -737,6 +795,7 @@ mod tests {
                 amount: 150.0,
                 unit: Some("g".into()),
                 prep: None,
+                detail: None,
                 region: None,
                 reference: None,
             }))
@@ -763,6 +822,7 @@ mod tests {
                 amount: 1.0,
                 unit: None,
                 prep: None,
+                detail: None,
                 region: None,
                 reference: None,
             }))
@@ -793,6 +853,7 @@ mod tests {
                     amount: 150.0,
                     unit: Some("g".into()),
                     prep: None,
+                    detail: None,
                     region: None,
                 }],
                 region: None,
@@ -817,9 +878,9 @@ mod tests {
             .and(wiremock::matchers::body_json(serde_json::json!({
                 "items": [
                     {"ingredient": "salmon", "amount": 150.0, "unit": "g",
-                     "prep": null, "region": "us"},
+                     "prep": null, "detail": null, "region": "us"},
                     {"ingredient": "rice", "amount": 1.0, "unit": "cup",
-                     "prep": null, "region": "uk"},
+                     "prep": null, "detail": null, "region": "uk"},
                 ],
                 "exclusions": ["nuts"]
             })))
@@ -838,6 +899,7 @@ mod tests {
                         amount: 150.0,
                         unit: Some("g".into()),
                         prep: None,
+                        detail: None,
                         region: None,
                     },
                     AggregateItemArg {
@@ -845,6 +907,7 @@ mod tests {
                         amount: 1.0,
                         unit: Some("cup".into()),
                         prep: None,
+                        detail: None,
                         region: Some("uk".into()),
                     },
                 ],
