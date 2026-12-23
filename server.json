@@ -8,13 +8,13 @@
     "url": "https://github.com/cook-md/cook-mcp",
     "source": "github"
   },
-  "version": "0.2.4",
+  "version": "0.2.5",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@cookmd/mcp",
-      "version": "0.2.4",
+      "version": "0.2.5",
       "transport": { "type": "stdio" },
       "environmentVariables": [
         {
