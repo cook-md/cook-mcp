@@ -36,6 +36,11 @@ pub struct GetNutritionArgs {
     pub detail: Option<String>,
     /// Region for cup/tbsp/tsp sizing: "us" (default), "uk", or "metric".
     pub region: Option<String>,
+    /// Language `ingredient` and `unit` are written in: "en", "fr", "de", "nl",
+    /// "es", "it", "pt", "sv", "ru", "pl" or "fi". Send it whenever you know
+    /// it: "latte" is milk in Italian and coffee in English. If you translated
+    /// the name, send the language you translated it to. Guessed when omitted.
+    pub lang: Option<String>,
     /// Reference-intake standard for %DV: "fda", "eu", or "uk".
     pub reference: Option<String>,
 }
@@ -63,6 +68,9 @@ pub struct AggregateArgs {
     /// Default region for cup/tbsp/tsp sizing, applied to items that don't
     /// set their own: "us" (default), "uk", or "metric".
     pub region: Option<String>,
+    /// Language the ingredient names and units are written in, one for the
+    /// whole list, as in get_nutrition. Guessed when omitted.
+    pub lang: Option<String>,
     pub reference: Option<String>,
     /// Ingredient names/categories that must be absent; matches come back in
     /// the response's exclusion fields.
@@ -73,7 +81,7 @@ pub struct AggregateArgs {
 pub struct LookupArgs {
     /// Free-text ingredient name to fuzzy-match against the catalog.
     pub q: String,
-    /// ISO 639-1 language code, default "en".
+    /// Language `q` is written in, as in get_nutrition. Guessed when omitted.
     pub lang: Option<String>,
 }
 
@@ -171,6 +179,7 @@ impl CookMcp {
                         ("prep", a.prep),
                         ("detail", a.detail),
                         ("region", a.region),
+                        ("lang", a.lang),
                         ("reference", a.reference),
                     ],
                 )
@@ -194,6 +203,9 @@ impl CookMcp {
                 "region": i.region.clone().or_else(|| a.region.clone()),
             })
         }).collect::<Vec<_>>() });
+        if let Some(l) = a.lang {
+            body["lang"] = l.into();
+        }
         if let Some(r) = a.reference {
             body["reference"] = r.into();
         }
@@ -721,6 +733,7 @@ mod tests {
                 prep: None,
                 detail: None,
                 region: None,
+                lang: None,
                 reference: None,
             }))
             .await
@@ -755,6 +768,7 @@ mod tests {
             prep: None,
             detail: Some("boneless, skinless".into()),
             region: None,
+            lang: None,
             reference: None,
         }))
         .await
@@ -769,6 +783,61 @@ mod tests {
                 region: None,
             }],
             region: None,
+            lang: None,
+            reference: None,
+            exclusions: None,
+        }))
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn nutrition_tools_send_lang() {
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/nutrition"))
+            .and(query_param("ingredient", "latte"))
+            .and(query_param("lang", "it"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        // One language for the whole list: top-level, not on the items.
+        Mock::given(method("POST"))
+            .and(path("/aggregate"))
+            .and(wiremock::matchers::body_json(serde_json::json!({
+                "items": [{"ingredient": "latte", "amount": 100.0, "unit": "ml",
+                           "prep": null, "detail": null, "region": null}],
+                "lang": "it"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let s = server_for(&mock.uri());
+        s.get_nutrition(Parameters(GetNutritionArgs {
+            ingredient: "latte".into(),
+            amount: 100.0,
+            unit: Some("ml".into()),
+            prep: None,
+            detail: None,
+            region: None,
+            lang: Some("it".into()),
+            reference: None,
+        }))
+        .await
+        .unwrap();
+        s.aggregate_nutrition(Parameters(AggregateArgs {
+            items: vec![AggregateItemArg {
+                ingredient: "latte".into(),
+                amount: 100.0,
+                unit: Some("ml".into()),
+                prep: None,
+                detail: None,
+                region: None,
+            }],
+            region: None,
+            lang: Some("it".into()),
             reference: None,
             exclusions: None,
         }))
@@ -797,6 +866,7 @@ mod tests {
                 prep: None,
                 detail: None,
                 region: None,
+                lang: None,
                 reference: None,
             }))
             .await
@@ -824,6 +894,7 @@ mod tests {
                 prep: None,
                 detail: None,
                 region: None,
+                lang: None,
                 reference: None,
             }))
             .await
@@ -857,6 +928,7 @@ mod tests {
                     region: None,
                 }],
                 region: None,
+                lang: None,
                 reference: None,
                 exclusions: None,
             }))
@@ -912,6 +984,7 @@ mod tests {
                     },
                 ],
                 region: Some("us".into()),
+                lang: None,
                 reference: None,
                 exclusions: Some(vec!["nuts".into()]),
             }))
